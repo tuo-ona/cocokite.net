@@ -37,6 +37,22 @@ https://coco-kite.net
 
 - フロントエンドとバックエンドを 1 つのレポジトリで管理しているため、全般的なものを除き`.gitignore`ファイルは`/frontend/`, `/backend/`内に各自用意してね
 
+## デプロイ (Docker)
+
+nginx / backend / PostgreSQL を `docker compose` でまとめて起動する。TLS 終端は nginx の前段で行う前提(nginx は平文 HTTP のみ)。
+
+```
+cp .env.example .env   # POSTGRES_PASSWORD などを編集
+docker compose up -d --build
+```
+
+- 受け入れポートは `NGINX_PORT`(デフォルト `24680`)。前段のプロキシはここへ転送する
+  - 前段が同一ホストなら `NGINX_BIND=127.0.0.1` を推奨
+  - 前段は `Host` と `X-Forwarded-Proto` / `X-Forwarded-For` を付けて転送すること
+- `/api/*` は backend(Spring Boot)へ、それ以外はビルド済みフロントエンド(SPA)を nginx が返す。設定は [nginx/default.conf](nginx/default.conf)
+- backend / DB のポートはホストに公開しない。DB の初期スキーマは [docker/db/init/01-schema.sql](docker/db/init/01-schema.sql)(ボリューム `db-data` が空の初回起動時のみ実行。スキーマをやり直すときは `docker compose down -v`)
+- backend の設定は `backend/src/main/resources/application.properties` ではなく環境変数で渡す(イメージには入らない)
+
 ## 環境構築法
 
 多分やらなくて大丈夫だと思う...
