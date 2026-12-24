@@ -1,0 +1,16 @@
+# ルートをビルドコンテキストにする nginx イメージ用。
+# 必要なのは frontend/ と nginx/ のみ。
+.git
+.github
+.history
+.vscode
+node_modules
+API
+DB_dump
+build
+backend
+docker
+
+frontend/node_modules
+frontend/dist
+frontend/.env*
