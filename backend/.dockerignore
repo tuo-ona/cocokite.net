@@ -1,0 +1,8 @@
+target/
+.mvn/wrapper/maven-wrapper.jar
+HELP.md
+
+# 認証情報を含むローカル設定とフロントのビルド成果物はイメージに入れない
+# (設定は docker-compose.yml の環境変数で渡す)
+src/main/resources/application*.properties
+src/main/resources/static/

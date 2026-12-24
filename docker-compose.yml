@@ -1,0 +1,70 @@
+# 起動: cp .env.example .env && (パスワード等を編集) && docker compose up -d --build
+#
+# 構成:
+#   前段 (TLS 終端) ──► nginx (:NGINX_PORT) ──┬─ /api/*  ─► backend (Spring Boot, 内部 :8080) ─► db (PostgreSQL)
+#                                              └─ それ以外 ─► ビルド済みフロントエンド (SPA)
+# 公開するのは nginx のポートのみ。backend / db はコンテナ内ネットワークからのみ到達できる。
+
+name: netpro
+
+services:
+  nginx:
+    build:
+      context: .
+      dockerfile: nginx/Dockerfile
+      args:
+        # 空 = 同一オリジン (/api/...)。別オリジンの API を使う場合のみ指定
+        VITE_API_ORIGIN: ${VITE_API_ORIGIN:-}
+    ports:
+      # 前段プロキシはこのポートへ転送する (ホスト側のみ変更可。コンテナ内は 80 固定)
+      # 前段が同一ホスト上なら NGINX_BIND=127.0.0.1 にして外部から直接叩けないようにするのを推奨
+      - "${NGINX_BIND:-0.0.0.0}:${NGINX_PORT:-24680}:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-netpro}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-netpro}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?.env に POSTGRES_PASSWORD を設定してください}
+      SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
+      # WebConfig の "/**/{spring:...}" パターンが ant-path-matcher 前提
+      SPRING_MVC_PATHMATCH_MATCHING_STRATEGY: ant-path-matcher
+      # nginx が渡す X-Forwarded-* (前段由来の https / ホスト名) を Spring に解釈させる
+      SERVER_FORWARD_HEADERS_STRATEGY: framework
+      # posted_time は timezone なしで保存・表示されるため、サーバー側の時刻を固定する
+      TZ: ${TZ:-Asia/Tokyo}
+      JAVA_OPTS: -XX:MaxRAMPercentage=75 -Duser.timezone=${TZ:-Asia/Tokyo}
+    depends_on:
+      db:
+        condition: service_healthy
+    expose:
+      - "8080"
+    restart: unless-stopped
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-netpro}
+      POSTGRES_USER: ${POSTGRES_USER:-netpro}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env に POSTGRES_PASSWORD を設定してください}
+      TZ: ${TZ:-Asia/Tokyo}
+      PGTZ: ${TZ:-Asia/Tokyo}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      # データディレクトリが空の初回起動時のみ実行される
+      - ./docker/db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    expose:
+      - "5432"
+    restart: unless-stopped
+
+volumes:
+  db-data:

@@ -5,3 +5,5 @@ build/
 DB_log
 DB_dump/*.sql
 .env*
+# docker compose のサンプルは管理対象にする
+!.env.example
