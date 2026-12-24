@@ -1,0 +1,63 @@
+name: CD
+
+# main に push されたら自宅サーバー (セルフホストランナー) 上で docker compose を更新する。
+# CI(テスト/ビルド検証)は開発終了済みのため置いていない。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# デプロイの同時実行を防ぐ。実行中のものは中断せず、後続を待たせる。
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, linux, home-server]
+    timeout-minutes: 30
+    env:
+      # 本番用 .env の置き場所 (サーバー上)。リポジトリ外に置くこと。
+      # actions/checkout が gitignore 済みファイルも削除するため、ワークスペース内に置くと消える。
+      # 変えたい場合は Settings > Secrets and variables > Actions > Variables に ENV_FILE を設定。
+      ENV_FILE: ${{ vars.ENV_FILE || '/opt/cocokite/.env' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check env file
+        run: |
+          if [ ! -r "$ENV_FILE" ]; then
+            echo "::error::$ENV_FILE がない、または読めません。.env.example をコピーして作成し、ランナーのユーザーが読める権限にしてください。"
+            exit 1
+          fi
+
+      - name: Build and start containers
+        # name: netpro 固定のため、ワークスペースが変わっても DB ボリューム(netpro_db-data)は引き継がれる
+        run: docker compose --env-file "$ENV_FILE" up -d --build --remove-orphans
+
+      - name: Health check
+        run: |
+          # .env をシェルとして source しない (パスワードの記号で壊れるため)。NGINX_PORT だけ取り出す
+          NGINX_PORT=$(grep -E '^NGINX_PORT=' "$ENV_FILE" | tail -n1 | cut -d= -f2- | tr -d '\r"'"'" || true)
+          url="http://127.0.0.1:${NGINX_PORT:-24680}/"
+          for i in $(seq 1 30); do
+            if curl -fsS -o /dev/null "$url"; then
+              echo "OK: $url"
+              docker compose --env-file "$ENV_FILE" ps
+              exit 0
+            fi
+            echo "waiting... ($i/30)"
+            sleep 2
+          done
+          echo "::error::ヘルスチェックに失敗しました: $url"
+          docker compose --env-file "$ENV_FILE" ps
+          docker compose --env-file "$ENV_FILE" logs --tail=100
+          exit 1
+
+      - name: Prune old images
+        if: success()
+        run: docker image prune -f
